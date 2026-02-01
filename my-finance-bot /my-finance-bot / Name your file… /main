@@ -1,0 +1,134 @@
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import (
+    ApplicationBuilder,
+    CommandHandler,
+    CallbackQueryHandler,
+    MessageHandler,
+    ContextTypes,
+    filters
+)
+from datetime import datetime, timedelta
+
+# ================== TOKEN ==================
+TOKEN = "8379496275:AAEgdpYYXkM4QXuih-Ok1oj1S5kcHKHmtHw"
+# ===========================================
+
+# Xotira (hozircha RAM)
+user_state = {}
+balances = {}
+transactions = {}
+
+
+# ================== START ==================
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    keyboard = [
+        [
+            InlineKeyboardButton("🟢 Kirim", callback_data="kirim"),
+            InlineKeyboardButton("🔴 Chiqim", callback_data="chiqim")
+        ],
+        [
+            InlineKeyboardButton("📅 Tarix", callback_data="tarix")
+        ]
+    ]
+
+    await update.message.reply_text(
+        "Nima qilamiz?",
+        reply_markup=InlineKeyboardMarkup(keyboard)
+    )
+
+
+# ================== BUTTON ==================
+async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+
+    user_id = query.from_user.id
+    action = query.data
+
+    if action == "tarix":
+        txs = transactions.get(user_id, [])
+        if not txs:
+            await query.message.reply_text("📭 Hali yozuv yo‘q")
+            return
+
+        one_month_ago = datetime.now() - timedelta(days=30)
+        text = "📅 Oxirgi 1 oylik tarix:\n\n"
+
+        for t in reversed(txs):
+            if t["time"] >= one_month_ago:
+                sign = "➕" if t["type"] == "kirim" else "➖"
+                time_str = t["time"].strftime("%d.%m.%Y %H:%M")
+                text += f"{sign} {time_str}\n🏷 {t['name']} — {t['amount']:,}\n\n"
+
+        await query.message.reply_text(text)
+        return
+
+    user_state[user_id] = action
+
+    if action == "kirim":
+        await query.message.reply_text(
+            "🟢 Kirimni yozing:\n"
+            "nom summa\n\n"
+            "Misol: oylik 1500000"
+        )
+    else:
+        await query.message.reply_text(
+            "🔴 Chiqimni yozing:\n"
+            "nom summa\n\n"
+            "Misol: benzin 200000"
+        )
+
+
+# ================== TEXT ==================
+async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.message.from_user.id
+    text = update.message.text.strip()
+
+    if user_id not in user_state:
+        return
+
+    try:
+        name, amount = text.split()
+        amount = int(amount)
+    except:
+        await update.message.reply_text(
+            "❌ Format noto‘g‘ri\nMisol: oylik 1500000"
+        )
+        return
+
+    balances.setdefault(user_id, 0)
+    transactions.setdefault(user_id, [])
+
+    action = user_state[user_id]
+
+    if action == "kirim":
+        balances[user_id] += amount
+    else:
+        balances[user_id] -= amount
+
+    transactions[user_id].append({
+        "type": action,
+        "name": name,
+        "amount": amount,
+        "time": datetime.now()
+    })
+
+    await update.message.reply_text(
+        f"✅ Saqlandi\n"
+        f"🏷 Nomi: {name}\n"
+        f"💰 Summa: {amount:,}\n"
+        f"📊 Balans: {balances[user_id]:,}"
+    )
+
+    user_state.pop(user_id)
+
+
+# ================== MAIN ==================
+app = ApplicationBuilder().token(TOKEN).build()
+
+app.add_handler(CommandHandler("start", start))
+app.add_handler(CallbackQueryHandler(button_handler))
+app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_handler))
+
+print("Bot ishga tushdi...")
+app.run_polling()
